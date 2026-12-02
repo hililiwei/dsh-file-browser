@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-file-browser",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "Browse the host filesystem and download any file from a left-sidebar panel in the DSH Web UI.",

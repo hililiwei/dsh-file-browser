@@ -33,8 +33,6 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'file-browser';
     /** Same-origin data API registered by the Host half. */
     const API_BASE = '/api/file-browser';
-    /** Above this size the transfer is handed to the browser's own download. */
-    const LARGE_FILE_BYTES = 128 * 1024 * 1024;
 
     // ---------------------------------------------------------------------
     // Locale
@@ -66,9 +64,7 @@ window.__ModuleLoader__.load({
         colActions: '操作',
         download: '下载',
         downloading: '正在下载 {name}…',
-        downloaded: '已下载 {name}',
         downloadStarted: '已交给浏览器下载 {name}',
-        downloadingPct: '正在下载 {name}（{percent}%）',
         backToLast: '返回上一处',
         loading: '正在读取目录…',
         empty: '此目录为空',
@@ -119,9 +115,7 @@ window.__ModuleLoader__.load({
         colActions: 'Actions',
         download: 'Download',
         downloading: 'Downloading {name}…',
-        downloaded: 'Downloaded {name}',
         downloadStarted: 'Handed {name} to the browser',
-        downloadingPct: 'Downloading {name} ({percent}%)',
         backToLast: 'Back to previous',
         loading: 'Reading the directory…',
         empty: 'This directory is empty',
@@ -357,10 +351,15 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Hand one URL to the browser's download machinery. The anchor stays
-     * detached: no node is added to the host document.
+     * Hand one URL to the browser's download machinery, so the browser's own
+     * download manager performs the transfer. Nothing is buffered in this page:
+     * a slow link, a locked screen or a tab that loses focus cannot lose bytes,
+     * and a file larger than the tab's memory still downloads.
      *
-     * @param {string} href same-origin route or object URL
+     * <p>The anchor is attached for the duration of the click: some mobile
+     * browsers and WebViews ignore a click on a detached node.</p>
+     *
+     * @param {string} href same-origin route
      * @param {string} name suggested file name
      */
     function triggerBrowserDownload(href, name) {
@@ -368,40 +367,17 @@ window.__ModuleLoader__.load({
       anchor.href = href;
       anchor.download = name;
       anchor.rel = 'noopener';
-      anchor.click();
-    }
-
-    /**
-     * Read a download response into a Blob, reporting bytes read when the size
-     * is known so a multi-megabyte transfer is not a silent wait.
-     *
-     * @param {Response} response download response
-     * @param {(loaded: number, total: number) => void} [onProgress] progress sink
-     * @returns {Promise<Blob>} the body
-     */
-    async function readBody(response, onProgress) {
-      const stream = response.body;
-      const total = Number(response.headers.get('content-length') ?? '');
-      if (stream === null || stream === undefined || typeof stream.getReader !== 'function') {
-        return response.blob();
+      const host = document.body ?? document.documentElement;
+      if (host === null || host === undefined) {
+        anchor.click();
+        return;
       }
-      const reader = stream.getReader();
-      const chunks = [];
-      let loaded = 0;
-      let reported = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value === undefined || value === null) continue;
-        chunks.push(value);
-        loaded += value.byteLength ?? value.length ?? 0;
-        const now = Date.now();
-        if (onProgress !== undefined && Number.isFinite(total) && total > 0 && now - reported > 120) {
-          reported = now;
-          onProgress(loaded, total);
-        }
+      host.appendChild(anchor);
+      try {
+        anchor.click();
+      } finally {
+        anchor.remove();
       }
-      return new Blob(chunks, { type: response.headers.get('content-type') ?? 'application/octet-stream' });
     }
 
     // ---------------------------------------------------------------------
@@ -1144,26 +1120,19 @@ window.__ModuleLoader__.load({
             }
             throw apiError('http', message, response.status);
           }
-          const length = Number(response.headers.get('content-length') ?? '');
-          if (Number.isFinite(length) && length > LARGE_FILE_BYTES) {
-            // Hand a large transfer to the browser instead of buffering it.
-            try {
-              if (response.body !== null) await response.body.cancel();
-            } catch (error) {
-              // The negotiated stream is already gone; nothing to release.
-            }
-            triggerBrowserDownload(apiUrl('/download', { path: entry.path }), entry.name);
-            setNotice({ tone: 'ok', text: t('downloadStarted', { name: entry.name }) });
-            return;
+          // The route is healthy: release this response and let the browser's
+          // download manager perform the transfer. Buffering the file here made
+          // the page the transfer's single point of failure (a locked screen, a
+          // backgrounded tab or a long slow link lost the download), and the
+          // DSH server gzips downloads, so `content-length` never arrives and a
+          // page-side progress bar could never be honest anyway.
+          try {
+            if (response.body !== null && response.body !== undefined) await response.body.cancel();
+          } catch (error) {
+            // The negotiated stream is already gone; nothing to release.
           }
-          const blob = await readBody(response, (loaded, total) => {
-            const percent = Math.min(99, Math.max(1, Math.round((loaded / total) * 100)));
-            setNotice({ tone: 'info', text: t('downloadingPct', { name: entry.name, percent }) });
-          });
-          const objectUrl = URL.createObjectURL(blob);
-          triggerBrowserDownload(objectUrl, entry.name);
-          window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-          setNotice({ tone: 'ok', text: t('downloaded', { name: entry.name }) });
+          triggerBrowserDownload(apiUrl('/download', { path: entry.path }), entry.name);
+          setNotice({ tone: 'ok', text: t('downloadStarted', { name: entry.name }) });
         } catch (error) {
           setNotice({ tone: 'error', text: t('downloadFailed', { message: describeError(error, t) }) });
         } finally {

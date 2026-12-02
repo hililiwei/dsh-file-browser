@@ -35,8 +35,10 @@ main column; click a session in the sidebar to return to the conversation.
   current directory; **show hidden files** with the checkbox in the header.
 - **Download** a file from its row, or click the file name. Directories open
   when clicked.
-- Downloads show their progress in the notice line. Files larger than 128 MiB
-  are handed to the browser's own download instead of being buffered in the page.
+- The page only validates the download route and then hands the URL to the
+  browser's own download manager, so the transfer never passes through the
+  panel: a locked phone, a backgrounded tab or a slow link cannot lose it, and
+  the progress lives in the browser's download UI instead of the notice line.
 - The page remembers its last directory, filter, sort and hidden-file state while
   the tab stays open, so switching to the conversation and back resumes browsing.
 
